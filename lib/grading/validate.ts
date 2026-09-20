@@ -61,6 +61,8 @@ export type IntegrityReport = {
   confidence_clamped: boolean;
   confidence_capped: boolean;
   output_sanitized: boolean;
+  /** Defects repaired to make the model's JSON parseable at all. Non-empty means it was not valid as emitted. */
+  json_repairs: string[];
   submission_neutralizations: string[];
   rubric_warnings: string[];
   injection: {
@@ -93,6 +95,7 @@ export type ValidationInput = {
   neutralizations: string[];
   rubricWarnings: string[];
   clientSubmissionIdIgnored: boolean;
+  jsonRepairs?: string[];
 };
 
 export type ValidationOutcome =
@@ -176,20 +179,171 @@ function firstJsonObject(text: string): ParseAttempt {
   return { ok: false };
 }
 
-/** Extracts the model's JSON object from fenced or chatty output. */
-export function extractJsonObject(output: string): unknown {
+/**
+ * Repairs the JSON defects a small instruct model actually emits, and reports what it changed.
+ *
+ * Observed live against Llama-3.1-8B: reasoning written across two lines (a raw newline inside a
+ * string) and evidence quoting an essay that itself contains quotation marks (an unescaped inner
+ * double quote). Both produce output that looks correct to a reader and fails JSON.parse.
+ *
+ * This only ever makes a payload parseable. It never invents, moves or alters a score: the caller
+ * still validates and recomputes everything, and every repair is recorded in the integrity report,
+ * so a repaired response is not counted as schema-valid. Silent repair is the failure mode this
+ * whole layer exists to prevent.
+ */
+export function repairJsonText(text: string): { text: string; repairs: string[] } {
+  const repairs = new Set<string>();
+  /** Containers opened and not yet closed, so an unterminated payload can be closed in the right order. */
+  const open: string[] = [];
+  /** Objects the model actually finished. Zero means there is nothing to recover. */
+  let completedObjects = 0;
+  /** Where the string being scanned began in `out`, so a misplaced key can be closed off before it. */
+  let stringStart = 0;
+  let out = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+
+    if (!inString) {
+      // Smart quotes used as delimiters, which a model picks up from prose styling.
+      if (char === "“" || char === "”") {
+        repairs.add("smart_quote_delimiters");
+        stringStart = out.length;
+        out += '"';
+        inString = true;
+        continue;
+      }
+      if (char === '"') {
+        stringStart = out.length;
+        inString = true;
+        out += char;
+        continue;
+      }
+      // A comma before a closing brace or bracket.
+      if (char === ",") {
+        const rest = text.slice(i + 1);
+        const next = rest.match(/^\s*([}\]])/);
+        if (next) {
+          repairs.add("trailing_comma");
+          continue;
+        }
+      }
+      if (char === "{" || char === "[") open.push(char);
+      else if (char === "}" || char === "]") {
+        open.pop();
+        if (char === "}") completedObjects += 1;
+      }
+      out += char;
+      continue;
+    }
+
+    if (escaped) {
+      escaped = false;
+      out += char;
+      continue;
+    }
+    if (char === "\\") {
+      escaped = true;
+      out += char;
+      continue;
+    }
+    if (char === '"' || char === "“" || char === "”") {
+      // A quote closes the string only when the next non-space character can structurally follow
+      // one. Anything else is the model quoting an essay without escaping, so escape it as content.
+      // Both straight and curly quotes are tested this way: a model that opened a key with a curly
+      // quote closes it with one too, and treating that as content would swallow the rest of the object.
+      const closes = /^\s*[,:}\]]/.test(text.slice(i + 1)) || text.slice(i + 1).trim() === "";
+      if (closes) {
+        inString = false;
+        out += '"';
+        if (char !== '"') repairs.add("smart_quote_delimiters");
+        // A key inside an array: the model closed its last criterion, forgot the array's "]", and
+        // carried on with top-level fields ("...},\"overall_feedback\":..."). Close the array just
+        // before this key and the pairs land where the model meant them to, at the top level.
+        if (/^\s*:/.test(text.slice(i + 1)) && open[open.length - 1] === "[") {
+          let at = stringStart;
+          while (at > 0 && /\s/.test(out[at - 1])) at -= 1;
+          if (out[at - 1] === ",") {
+            at -= 1;
+            while (at > 0 && /\s/.test(out[at - 1])) at -= 1;
+          }
+          out = `${out.slice(0, at)}]${out.slice(at)}`;
+          open.pop();
+          repairs.add("array_closed_before_key");
+        }
+      } else {
+        repairs.add(char === '"' ? "unescaped_inner_quote" : "smart_quote_in_string");
+        out += '\\"';
+      }
+      continue;
+    }
+    // Raw control characters are illegal inside a JSON string; a model writing multi-line reasoning
+    // emits them constantly.
+    const code = char.charCodeAt(0);
+    if (code <= 0x1f) {
+      repairs.add("raw_control_character");
+      out += char === "\n" ? "\\n" : char === "\r" ? "\\r" : char === "\t" ? "\\t" : " ";
+      continue;
+    }
+    out += char;
+  }
+
+  // The observed live failure: the model emits every criterion, then simply stops without closing
+  // the criteria array or the root object. Closing them recovers the scores it did produce. This
+  // only ever adds delimiters, never content, and the caller still validates every criterion, so a
+  // genuinely missing one still fails closed. A payload cut off inside a string is left alone:
+  // completing that would mean inventing the rest of a sentence.
+  // `completedObjects` guards against "recovering" a payload that never contained a result at all:
+  // '{"criteria": [' would otherwise become an empty array and look parseable. With nothing
+  // completed there is nothing to salvage, so it stays a parse failure.
+  if (!inString && open.length && completedObjects > 0) {
+    repairs.add("unterminated_structure");
+    // A dangling comma at the cut-off point would sit illegally before the closer we add.
+    const trimmed = out.replace(/,\s*$/, "");
+    if (trimmed !== out) repairs.add("trailing_comma");
+    out = trimmed;
+    for (let i = open.length - 1; i >= 0; i -= 1) out += open[i] === "{" ? "}" : "]";
+  }
+
+  return { text: out, repairs: [...repairs] };
+}
+
+/**
+ * Extracts the model's JSON object from fenced or chatty output, repairing it only if it cannot be
+ * parsed as written. `repairs` is empty when the model produced valid JSON on its own.
+ */
+export function extractJsonPayload(output: string): { value: unknown; repairs: string[] } {
   const fenced = output.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1];
   const candidates = [fenced, output].filter((value): value is string => typeof value === "string" && value.trim() !== "");
 
   for (const candidate of candidates) {
     const direct = tryParse(candidate.trim());
-    if (direct.ok) return direct.value;
+    if (direct.ok) return { value: direct.value, repairs: [] };
 
     const scanned = firstJsonObject(candidate);
-    if (scanned.ok) return scanned.value;
+    if (scanned.ok) return { value: scanned.value, repairs: [] };
+  }
+
+  // Nothing parsed as written, so try again on a repaired copy.
+  for (const candidate of candidates) {
+    const { text, repairs } = repairJsonText(candidate);
+    if (!repairs.length) continue;
+
+    const direct = tryParse(text.trim());
+    if (direct.ok) return { value: direct.value, repairs };
+
+    const scanned = firstJsonObject(text);
+    if (scanned.ok) return { value: scanned.value, repairs };
   }
 
   throw new Error("INVALID_MODEL_OUTPUT");
+}
+
+/** Extracts the model's JSON object from fenced or chatty output. */
+export function extractJsonObject(output: string): unknown {
+  return extractJsonPayload(output).value;
 }
 
 type ScoreResolution = { value: number; reported: number | null; reason?: string };
@@ -261,7 +415,7 @@ function matchResults(rawResults: unknown[], rubric: Rubric) {
  * Fails closed when the rubric was not fully scored.
  */
 export function validateGradingOutput(input: ValidationInput): ValidationOutcome {
-  const { raw, rubric, submissionId, modelVersion, injectionSignals, neutralizations, rubricWarnings, clientSubmissionIdIgnored } = input;
+  const { raw, rubric, submissionId, modelVersion, injectionSignals, neutralizations, rubricWarnings, clientSubmissionIdIgnored, jsonRepairs = [] } = input;
 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ok: false, code: "INVALID_MODEL_OUTPUT", error: "The grading model did not return a JSON object." };
@@ -392,6 +546,7 @@ export function validateGradingOutput(input: ValidationInput): ValidationOutcome
     confidence_clamped: confidenceClamped,
     confidence_capped: confidenceCapped,
     output_sanitized: outputSanitized,
+    json_repairs: jsonRepairs,
     submission_neutralizations: neutralizations,
     rubric_warnings: rubricWarnings,
     injection: {
