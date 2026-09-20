@@ -69,7 +69,14 @@ async function extract(file: File) {
     // canvas require can be omitted by serverless dependency tracing, so load
     // the primitives explicitly before importing the parser.
     Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
-    const { PDFParse } = await import("pdf-parse");
+    const [{ PDFParse }, { getData: getPdfWorkerData }] = await Promise.all([
+      import("pdf-parse"),
+      import("pdf-parse/worker"),
+    ]);
+    // Vercel does not retain pdf.worker.mjs at the relative path pdfjs-dist
+    // chooses by default. pdf-parse ships an embedded worker data URL for
+    // serverless/Node runtimes, so configure it explicitly.
+    PDFParse.setWorker(getPdfWorkerData());
     const parser = new PDFParse({ data: buffer });
     try {
       return (await parser.getText()).text.trim();
