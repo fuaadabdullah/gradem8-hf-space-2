@@ -1,3 +1,21 @@
+---
+title: GradeM8
+emoji: 📝
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: true
+short_description: Rubric-grounded essay grading workspace for teacher review
+tags:
+  - education
+  - llm
+  - essay-grading
+  - huggingface-inference
+  - nextjs
+suggested_hardware: cpu-basic
+---
+
 # GradeM8
 
 GradeM8 is a deliberately narrow essay-grading workspace: provide a rubric and one or more papers, inspect the extracted text, review rubric-grounded feedback, override the total when needed, and download the report.
@@ -11,7 +29,7 @@ This is a portfolio/demo implementation, not a school-approved FERPA service.
 - Server-side grading route (`POST /api/grade`)
 - PDF, DOCX, and TXT extraction
 - Optional server-side Hugging Face inference
-- Vercel deployment
+- Vercel deployment, or a Hugging Face Docker Space ([docs/hf-space.md](docs/hf-space.md))
 
 ## Architecture
 
@@ -37,6 +55,9 @@ Passing tests verify the integrity invariants (server-owned maxima and totals, s
 ## Deployment
 
 Deployment prerequisites and environment setup are documented in [docs/setup.md](docs/setup.md).
+
+- Vercel: `vercel --prod`
+- Hugging Face Docker Space: `hf` CLI upload, secrets and logs — [docs/hf-space.md](docs/hf-space.md)
 
 ## API
 
@@ -92,6 +113,7 @@ Demo outcomes and practical use cases are in [docs/impact.md](docs/impact.md).
 
 - [Architecture](docs/architecture.md)
 - [Setup](docs/setup.md)
+- [Hugging Face Space deployment](docs/hf-space.md)
 - [Impact](docs/impact.md)
 - [Limitations](LIMITATIONS.md)
 - [Standards baseline](docs/standards.md)

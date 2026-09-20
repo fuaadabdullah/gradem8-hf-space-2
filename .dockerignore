@@ -1,0 +1,13 @@
+# Build context exclusions for the Hugging Face Docker Space image.
+node_modules
+.next
+.git
+.vercel
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+npm-debug.log*
+pnpm-debug.log*
+coverage
+.hf_cache
