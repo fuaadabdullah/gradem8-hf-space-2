@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "../app/api/grade/route";
+import { makePdf } from "../eval/lib/fixtures.mjs";
 
 function formRequest(fields: Record<string, string>, files: File[] = []) {
   const form = new FormData();
@@ -31,6 +32,14 @@ describe("POST /api/grade", () => {
     const data = await body(response);
     expect(response.status).toBe(200);
     expect((data.reports as Array<Record<string, unknown>>).map((report) => report.extractedText)).toEqual(["first paper", "second paper"]);
+  });
+
+  it("extracts PDF files without a browser DOM runtime", async () => {
+    const file = new File([makePdf("A thesis supported by evidence")], "essay.pdf", { type: "application/pdf" });
+    const response = await POST(formRequest({ rubric: "Content - 10 points" }, [file]));
+    const data = await body(response);
+    expect(response.status).toBe(200);
+    expect(data.reports).toEqual(expect.arrayContaining([expect.objectContaining({ name: "essay.pdf", extractedText: expect.stringContaining("A thesis supported by evidence") })]));
   });
 
   it("rejects malformed rubrics and oversized submissions clearly", async () => {

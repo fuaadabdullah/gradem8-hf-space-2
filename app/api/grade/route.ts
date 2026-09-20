@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import mammoth from "mammoth";
+import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { MAX_RUBRIC_CHARS, parseRubricText } from "../../../lib/grading/rubric";
 import { MAX_ESSAY_CHARS } from "../../../lib/grading/prompt";
 import {
@@ -64,6 +65,10 @@ async function extract(file: File) {
   if (ext === "txt") return buffer.toString("utf8").trim();
   if (ext === "docx") return (await mammoth.extractRawText({ buffer })).value.trim();
   if (ext === "pdf") {
+    // pdfjs-dist uses these browser primitives while parsing PDFs. Its optional
+    // canvas require can be omitted by serverless dependency tracing, so load
+    // the primitives explicitly before importing the parser.
+    Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
     const { PDFParse } = await import("pdf-parse");
     const parser = new PDFParse({ data: buffer });
     try {
