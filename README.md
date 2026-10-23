@@ -123,5 +123,5 @@ Demo outcomes and practical use cases are in [docs/impact.md](docs/impact.md).
 
 ## Contact
 
-- Email: fuaadabdullah@gmail.com
+- Professional inquiries: https://heyimfuaad.me/contact
 - LinkedIn: https://www.linkedin.com/in/fuaadabdullah
