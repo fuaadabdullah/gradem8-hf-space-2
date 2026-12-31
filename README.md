@@ -18,9 +18,41 @@ suggested_hardware: cpu-basic
 
 # GradeM8
 
-GradeM8 is a deliberately narrow essay-grading workspace: provide a rubric and one or more papers, inspect the extracted text, review rubric-grounded feedback, override the total when needed, and download the report.
+Rubric-grounded essay-grading workspace for teacher review: provide a rubric and one or more papers, inspect the extracted text, review rubric-grounded feedback, override the total when needed, and download the report.
+
+![GradeM8 grading workspace](docs/images/hero.webp)
+
+**Live:** https://gradem8-hf-space-2.vercel.app · Hugging Face Space: https://huggingface.co/spaces/fuaadabdullah1/gradem8
+**Case study:** https://heyimfuaad.is-a.dev/portfolio/gradem8
 
 This is a portfolio/demo implementation, not a school-approved FERPA service.
+
+## Problem
+
+Manual grading is time-consuming and inconsistent. Teachers need detailed, rubric-based feedback quickly, without handing final judgment to a model.
+
+## What I built
+
+- Next.js 15.5.24 + TypeScript app with a server-side grading route (`POST /api/grade`)
+- PDF, DOCX, and TXT extraction with extracted-text inspection before grading
+- Rubric-grounded feedback with server-owned maxima and totals, sanitized output, fail-closed validation
+- Optional server-side Hugging Face inference; demo mode when no provider is configured
+- Prompt-injection defenses for student-submitted text
+- Deployable on Vercel or as a Hugging Face Docker Space ([docs/hf-space.md](docs/hf-space.md))
+
+![GradeM8 rubric and submission intake](docs/images/feature-01.webp)
+![GradeM8 feedback report](docs/images/feature-02.webp)
+
+## What I measured
+
+- **Accuracy: NOT MEASURED.** Performance has been evaluated against 0 human-scored essays, so there is no accuracy figure for this project (see Limitations).
+- Evaluation assets exist: a benchmark of 60 synthetic essays plus 4 injection probes, an evaluation harness, and a release gate whose last recorded end-to-end run was demo mode with a verdict of NOT READY.
+- 13 test files cover grading input boundaries, file extraction, rubric parsing, server-side score validation, prompt-injection defenses, evaluation fixtures, and the legacy inference route. Passing tests verify integrity invariants and harness plumbing — they are **not** evidence that grading is accurate.
+- Informal teacher feedback suggested 60–70% less routine grading time; that is anecdotal, not a measured result.
+
+## Limits
+
+See [Limitations](#limitations) below and [LIMITATIONS.md](LIMITATIONS.md) for the full list. Headlines: grading assistance only with mandatory instructor review; no human-labeled accuracy data; scores vary between model versions; text-only PDF extraction (no OCR).
 
 ## Stack
 
@@ -123,5 +155,5 @@ Demo outcomes and practical use cases are in [docs/impact.md](docs/impact.md).
 
 ## Contact
 
-- Professional inquiries: https://heyimfuaad.me/contact
+- Professional inquiries: https://heyimfuaad.is-a.dev/contact
 - LinkedIn: https://www.linkedin.com/in/fuaadabdullah
